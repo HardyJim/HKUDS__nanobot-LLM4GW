@@ -19,60 +19,77 @@ permissions:
 
 jobs:
   test:
+    name: Python ${{ matrix.python-version }} on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON('["ubuntu-latest","windows-latest"]') }}
-        # CI concentrates on newer runtimes (3.11/3.12 still supported per pyproject requires-python).
-        python-version: ${{ fromJSON('["3.13","3.14"]') }}
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.13", "3.14"]
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
 
-      - name: Install uv
-        uses: astral-sh/setup-uv@v4
-
-      - name: Install system dependencies (Linux)
+      - name: Install Linux native dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libolm-dev build-essential
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libolm-dev build-essential
 
-      - name: Install dependencies
-        run: uv sync --all-extras --dev
+      - name: Install Python optional and development dependencies
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python - <<'PY'
+          import tomllib
+          from pathlib import Path
 
-      - name: Lint with ruff
-        run: uv run ruff check nanobot --select F
+          data = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          extras = sorted(data.get("project", {}).get("optional-dependencies", {}))
+          Path(".extras").write_text(",".join(extras), encoding="utf-8")
+          print("Installing Python extras:", extras)
+          PY
+          EXTRAS="$(cat .extras)"
+          if [ -n "$EXTRAS" ]; then
+            python -m pip install -e ".[$EXTRAS]"
+          else
+            python -m pip install -e .
+          fi
 
-      - name: Run tests
-        run: uv run python -m pytest tests/ --cov=nanobot --cov-report=term-missing:skip-covered
+      - name: Ruff Pyflakes static check
+        run: python -m ruff check nanobot --select F
+
+      - name: Run tests with coverage
+        run: python -m pytest --cov=nanobot --cov-report=term-missing:skip-covered
 
   webui:
+    name: WebUI checks, tests, and build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
-          bun-version: 1.3.6
+          bun-version: latest
 
       - name: Install WebUI dependencies
         working-directory: webui
         run: bun install
 
-      - name: Lint WebUI
+      - name: Run WebUI static checks
         working-directory: webui
         run: bun run lint
 
-      - name: Test WebUI
+      - name: Run WebUI tests
         working-directory: webui
         run: bun run test
 
